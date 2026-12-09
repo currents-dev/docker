@@ -23,6 +23,7 @@ These values must be set before starting. Secrets can be generated with `./scrip
 | `CLICKHOUSE_DEFAULT_PASSWORD` | string | _(empty)_ | ClickHouse default user password (only if using included ClickHouse). Generate with: `./scripts/generate-secrets.sh token 32` |
 | `CLICKHOUSE_CURRENTS_PASSWORD` | string | _(empty)_ | ClickHouse currents user password. Generate with: `./scripts/generate-secrets.sh token 32` |
 | `GITLAB_STATE_SECRET` | string | _(empty)_ | GitLab integration key (base64-encoded RSA private key) |
+| `CREDENTIALS_ENCRYPTION_KEYS` | string | _(empty)_ | Key that encrypts stored integration credentials, `<keyId>:<base64 32-byte key>`. `setup.sh` generates it. See [Credential Encryption Key](#credential-encryption-key) |
 
 ### Frequently Used
 
@@ -204,6 +205,23 @@ docker compose up -d write-worker
 #### Going back
 
 To go back, empty both times in `.env` and run `docker compose up -d`. New tests then write steps to object storage. Tests already stored in ClickHouse are still read from there.
+
+### Credential Encryption Key
+
+`CREDENTIALS_ENCRYPTION_KEYS` encrypts the integration credentials Currents stores in MongoDB: Slack and Teams webhook URLs, webhook headers, and GitHub, Bitbucket, GitLab and Jira tokens. `setup.sh` generates it for a new install. To set it by hand:
+
+```bash
+echo "CREDENTIALS_ENCRYPTION_KEYS=k1:$(openssl rand -base64 32)" >> .env
+docker compose up -d
+```
+
+Every Currents service reads `.env`, so they all get the key. With the key set, credentials are stored encrypted as `enc:v1:<keyId>:...` when they are saved. Credentials saved before you set it stay stored as plain text, and keep working. Without a key, credentials are stored as plain text, and the next release does not start.
+
+The value is a comma-separated list of `<keyId>:<base64 32-byte key>`. The first key encrypts, and every key in the list decrypts. To move to a new key, put it first and keep the old one after it: `k2:<new key>,k1:<old key>`.
+
+- **Back the key up apart from the database** (see [Backup and Restore](./backup-restore.md#credential-encryption-key)). A database backup restored without its key has unreadable credentials, and every integration has to be reconnected.
+- **Never remove a key from the list while values encrypted with it are stored.** Notifications that need such a value fail at once, without a retry, and its integration has to be reconnected.
+- A malformed value fails every credential save. `./scripts/check-env.sh` checks the format.
 
 ### SAML SSO (Optional)
 

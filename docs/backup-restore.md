@@ -13,6 +13,7 @@ Currents stores data in several locations:
 | Redis | `data/redis` | Cache and session data (optional to backup) |
 | RustFS | `data/rustfs` | Artifacts, screenshots, videos (if using the provided rustfs) |
 | SAML SSO | `data/sso` | IdP metadata XML + optional SP cert/key (only if SSO is enabled) |
+| Credential encryption key | `.env` (`CREDENTIALS_ENCRYPTION_KEYS`) | Key that decrypts the integration credentials stored in MongoDB |
 
 ## Before You Begin
 
@@ -136,12 +137,22 @@ tar -czvf sso-backup-$(date +%Y%m%d).tar.gz data/sso/
 
 > **Important:** If you configured an SP private key (`sp-key.pem`), this folder contains a secret — store the archive securely. The IdP metadata itself can always be re-downloaded from your identity provider, so this backup is a convenience rather than a hard requirement.
 
+### Credential Encryption Key
+
+`CREDENTIALS_ENCRYPTION_KEYS` in `.env` decrypts the integration credentials stored in MongoDB. A MongoDB backup restored without it has unreadable credentials, and every integration has to be reconnected. Keep a copy of the key, or of `.env`, in a secret store apart from the database backups, so that one leak doesn't expose both:
+
+```bash
+grep '^CREDENTIALS_ENCRYPTION_KEYS=' .env
+```
+
+Keep every key that was in the list when a backup was taken, for as long as you keep that backup.
+
 ## Restore Procedures
 
 ### Prerequisites
 
 Before restoring, ensure you have:
-- Your backed up `.env` file (or recreate with the same credentials)
+- Your backed up `.env` file (or recreate with the same credentials). `CREDENTIALS_ENCRYPTION_KEYS` must hold the keys the backup's credentials were encrypted with: see [Credential Encryption Key](#credential-encryption-key)
 - Your `docker-compose.yml` file (or [clone the repository](https://github.com/currents-dev/docker), check out the `on-prem/<version>` tag you were running, and run setup)
 
 ### Full Restore
