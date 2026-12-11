@@ -88,7 +88,7 @@ docker compose up -d
 
 ## Credential Encryption Key
 
-Set `CREDENTIALS_ENCRYPTION_KEYS` before your next upgrade. Without it, integration credentials (webhook URLs and headers, and GitHub, Bitbucket, GitLab and Jira tokens) are stored in MongoDB as plain text, and the on-prem release after this one does not start without a key. Installs created with `setup.sh` already have one; `./scripts/check-env.sh` warns when it is missing.
+Set `CREDENTIALS_ENCRYPTION_KEYS` before your next upgrade. Without it, integration credentials (Slack and Teams webhook URLs, webhook headers, and GitHub, Bitbucket, GitLab and Jira tokens) are stored in MongoDB as plain text, and the on-prem release after this one does not start without a key. `setup.sh` generates one for a new install, but an install created before this release has none; `./scripts/check-env.sh` warns when it is missing.
 
 Add the key to `.env` before `docker compose up -d` of the upgrade:
 
@@ -98,7 +98,7 @@ echo "CREDENTIALS_ENCRYPTION_KEYS=k1:$(openssl rand -base64 32)" >> .env
 
 If you have already upgraded, add it and run `docker compose up -d` again on the same version.
 
-- Credentials are encrypted when they are saved. Credentials saved before the key was set stay stored as plain text, and keep working.
+- Credentials are encrypted when they are saved. Credentials saved before the key was set keep working, and the scheduler encrypts them a day after it first starts with the key.
 - **Back the key up apart from the database** (see [Backup and Restore](./backup-restore.md#credential-encryption-key)). If you lose it, every integration has to be reconnected.
 - **Never remove a key from the list while values encrypted with it are stored.** To rotate, put the new key first and keep the old one after it. See [Credential Encryption Key](./configuration.md#credential-encryption-key).
 
