@@ -128,17 +128,21 @@ if [ -z "$credentials_keys" ]; then
     echo ""
 else
     IFS=',' read -ra credentials_entries <<< "$credentials_keys"
+    credentials_key_ids=" "
     for i in "${!credentials_entries[@]}"; do
         entry="${credentials_entries[$i]}"
         [ -z "$entry" ] && continue
         key="${entry#*:}"
         if [[ "$entry" != *:* ]] || [ -z "${entry%%:*}" ] || \
-            [ "$(printf '%s' "$key" | base64 -d 2>/dev/null | wc -c | tr -d ' ')" != "32" ]; then
-            echo -e "${RED}CREDENTIALS_ENCRYPTION_KEYS entry $i must be <keyId>:<base64 32-byte key>${NC}"
-            echo "  Saving an integration fails until it is fixed."
+            [ "$(printf '%s' "$key" | base64 -d 2>/dev/null | wc -c | tr -d ' ')" != "32" ] || \
+            [[ "$credentials_key_ids" == *" ${entry%%:*} "* ]]; then
+            echo -e "${RED}CREDENTIALS_ENCRYPTION_KEYS entry $i must be <keyId>:<base64 32-byte key>, with an id no other entry uses${NC}"
+            echo "  Until it is fixed, saving an integration fails, and so does every"
+            echo "  notification that reads an encrypted credential."
             echo ""
             exit 1
         fi
+        credentials_key_ids="$credentials_key_ids${entry%%:*} "
     done
 fi
 
