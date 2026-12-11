@@ -115,6 +115,37 @@ if [ ${#CORRUPTED[@]} -gt 0 ]; then
     exit 1
 fi
 
+# =============================================================================
+# Check the credential encryption key
+# =============================================================================
+credentials_keys=$(grep "^CREDENTIALS_ENCRYPTION_KEYS=" "$ENV_FILE" | tail -n 1 | cut -d'=' -f2- | tr -d '[:space:]"' || true)
+if [ -z "$credentials_keys" ]; then
+    echo -e "${YELLOW}Warning: CREDENTIALS_ENCRYPTION_KEYS is not set${NC}"
+    echo "  Integration credentials are stored as plain text, and the next release"
+    echo "  does not start without a key. Add one to .env:"
+    echo "    echo \"CREDENTIALS_ENCRYPTION_KEYS=k1:\$(openssl rand -base64 32)\" >> .env"
+    echo "  and back it up apart from the database."
+    echo ""
+else
+    IFS=',' read -ra credentials_entries <<< "$credentials_keys"
+    credentials_key_ids=" "
+    for i in "${!credentials_entries[@]}"; do
+        entry="${credentials_entries[$i]}"
+        [ -z "$entry" ] && continue
+        key="${entry#*:}"
+        if [[ "$entry" != *:* ]] || [ -z "${entry%%:*}" ] || \
+            [ "$(printf '%s' "$key" | base64 -d 2>/dev/null | wc -c | tr -d ' ')" != "32" ] || \
+            [[ "$credentials_key_ids" == *" ${entry%%:*} "* ]]; then
+            echo -e "${RED}CREDENTIALS_ENCRYPTION_KEYS entry $i must be <keyId>:<base64 32-byte key>, with an id no other entry uses${NC}"
+            echo "  Until it is fixed, saving an integration fails, and so does every"
+            echo "  notification that reads an encrypted credential."
+            echo ""
+            exit 1
+        fi
+        credentials_key_ids="$credentials_key_ids${entry%%:*} "
+    done
+fi
+
 if [ ${#MISSING[@]} -eq 0 ] && [ ${#COMMENTED[@]} -eq 0 ]; then
     echo -e "${GREEN}All environment variables are present in .env${NC}"
     exit 0
