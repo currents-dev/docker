@@ -132,6 +132,13 @@ setup_env_file() {
         sed -i.bak "s|^GITLAB_STATE_SECRET=.*|GITLAB_STATE_SECRET=$GITLAB_SECRET|" "$ENV_FILE"
     fi
     
+    # Generate CREDENTIALS_ENCRYPTION_KEYS only when it is empty, also with
+    # --force: a new key can't read the credentials the old one encrypted.
+    if grep -q "^CREDENTIALS_ENCRYPTION_KEYS=$" "$ENV_FILE"; then
+        CREDENTIALS_KEY="k1:$(openssl rand -base64 32)"
+        sed -i.bak "s|^CREDENTIALS_ENCRYPTION_KEYS=$|CREDENTIALS_ENCRYPTION_KEYS=$CREDENTIALS_KEY|" "$ENV_FILE"
+    fi
+
     # Clean up backup files created by sed
     rm -f "$ENV_FILE.bak"
     

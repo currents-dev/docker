@@ -6,10 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Upgrade Notes
+- **Set `CREDENTIALS_ENCRYPTION_KEYS` in `.env` and back it up apart from the database.** It encrypts the integration credentials stored in MongoDB (Slack and Teams webhook URLs, webhook headers, and GitHub, Bitbucket, GitLab and Jira tokens) when they are saved. Without it they are stored as plain text, and the next release does not start. Set it before `docker compose up -d`, or afterwards with `docker compose up -d` again on the same version. Credentials saved before the key was set keep working, and are encrypted a day after the first start with the key. If you lose the key, every integration has to be reconnected; never remove a key from the list while values encrypted with it are stored. See [Credential Encryption Key](../docs/upgrading.md#credential-encryption-key).
+
 ### Compose File Changes
 - `ai-queue-worker` gets `CLICKHOUSE_PASSWORD` from `CLICKHOUSE_CURRENTS_PASSWORD`, as `api` and `write-worker` do, so it can read test steps from ClickHouse. Regenerate your compose file if you use custom templates.
 
 ### Added
+- `CREDENTIALS_ENCRYPTION_KEYS` in `.env.example`. `setup.sh` generates it for a new install and keeps an existing value with `--force`, and `check-env.sh` warns when it is missing and fails when it is malformed. See Credential Encryption Key in the [Configuration Reference](../docs/configuration.md#credential-encryption-key).
 - **Test steps in ClickHouse, off by default.** `STEPS_CLICKHOUSE_DUAL_WRITE_FROM` and `STEPS_CLICKHOUSE_ONLY_FROM` in `.env` choose, by the time a test starts, whether its steps go to ClickHouse as well as object storage, or to ClickHouse only. `STEPS_RETENTION_DAYS` sets how long `write-worker` keeps them (default 21). Nothing changes until you set a time. Needs images that include the feature; see Test Steps in ClickHouse in the [Configuration Reference](../docs/configuration.md#test-steps-in-clickhouse-optional).
 - **CI OIDC token exchange, off by default.** `OIDC_TOKEN_EXCHANGE_ENABLED` and `OIDC_TOKEN_AUDIENCE` let a CI job get a record key from its CI provider's OIDC token; `OIDC_API_TOKEN_EXCHANGE_ENABLED` and `OIDC_API_TOKEN_AUDIENCE` do the same for an API token; `OIDC_API_POLICIES_ENABLED` lets admins add API trust policies in the dashboard. `OIDC_EXTRA_ISSUERS` adds self-managed GitLab and GitHub Enterprise Server, and `OIDC_TRUST_FORWARDED_FOR` sets how the director counts requests per address. The services read them from `.env`; nothing changes until you set them. Needs images that include the feature; see CI OIDC Token Exchange in the [Configuration Reference](../docs/configuration.md#ci-oidc-token-exchange-optional).
 
