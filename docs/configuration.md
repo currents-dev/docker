@@ -23,6 +23,7 @@ These values must be set before starting. Secrets can be generated with `./scrip
 | `CLICKHOUSE_DEFAULT_PASSWORD` | string | _(empty)_ | ClickHouse default user password (only if using included ClickHouse). Generate with: `./scripts/generate-secrets.sh token 32` |
 | `CLICKHOUSE_CURRENTS_PASSWORD` | string | _(empty)_ | ClickHouse currents user password. Generate with: `./scripts/generate-secrets.sh token 32` |
 | `GITLAB_STATE_SECRET` | string | _(empty)_ | GitLab integration key (base64-encoded RSA private key) |
+| `CREDENTIALS_ENCRYPTION_KEYS` | string | _(empty)_ | Key that encrypts stored integration credentials, `<keyId>:<base64 32-byte key>`. `setup.sh` generates it. See [Credential Encryption Key](#credential-encryption-key) |
 
 ### Frequently Used
 
@@ -118,6 +119,51 @@ In testing, an `api` container with 2 CPUs and 2 GB answered about 2 agent inves
 - One render thread runs at a time, so more CPUs make quick reads faster but not animations.
 - Past capacity, trace requests answer `503` with `Retry-After: 5`, and agents retry.
 
+### CI OIDC Token Exchange (Optional)
+
+A CI job can get a record key from the OIDC token its CI provider gives it, so no record key is stored as a CI secret. The job runs `currents ci auth` (`@currents/cmd` 3.4.0 or later) with `CURRENTS_API_URL` set to the director, and passes the key it prints to the reporter as `CURRENTS_RECORD_KEY`; the reporters do not exchange a token themselves. The job names its trust policy with `--oidc-policy-id` (or `CURRENTS_OIDC_POLICY_ID`), and `currents ci auth` refuses to exchange without it. An organization admin adds a policy for each repository or owner in the dashboard, and a job with no matching policy is refused. The key works for the whole organization and lasts 6 hours unless the policy sets another lifetime, from 15 minutes to 24 hours. `currents ci auth revoke` revokes it before then; the job steps the dashboard shows in a policy's details run it when the job ends.
+
+The routes `/oidc/token` and `/oidc/revoke` (record keys) and `/oidc/api/token` and `/oidc/api/revoke` (API tokens) are served by the `director` (port 1234), not by the `api` (port 4000). The bundled Traefik (`tls` profile) puts them on the director host (`TRAEFIK_DIRECTOR_SUBDOMAIN`); a proxy you run yourself has to route them to the director.
+
+The exchange is off. Set `OIDC_TOKEN_EXCHANGE_ENABLED=true` in `.env` and run `docker compose up -d` once the requirements below are met. It needs the images of a release that includes the exchange.
+
+A job can also exchange its token for an API token, to call the REST API without an API key stored as a CI secret. This is off too, and has its own settings: it does not need `OIDC_TOKEN_EXCHANGE_ENABLED`, and `OIDC_TOKEN_EXCHANGE_ENABLED` does not turn it on. An API token carries the scopes and the lifetime of the API trust policy that matched the job (the lifetime is 15 minutes unless the policy sets another, from 5 minutes to 6 hours). The job gets it with `currents ci auth` as for a record key, naming the API policy by its ID, and passes it as `CURRENTS_API_KEY`. An organization admin adds an API trust policy in the dashboard, once `OIDC_API_POLICIES_ENABLED` is on. Unlike a record key policy, which can trust a whole owner, an API policy names one repository or project, or one Google Cloud service account. It needs the images of a release that includes API tokens.
+
+| Variable | Type | Default | Description |
+|----------|------|---------|-------------|
+| `OIDC_TOKEN_EXCHANGE_ENABLED` | bool | _(unset)_ | Read by `director`. Turn the record key exchange on. Off, `POST /oidc/token` and `POST /oidc/revoke` answer 404, and keys already issued work until they expire; removing the trust policy that issued them deletes them. On with no `OIDC_TOKEN_AUDIENCE`, it answers 503 |
+| `OIDC_TOKEN_AUDIENCE` | string | _(empty)_ | Read by `director`. **Required when the exchange is on.** A name you choose for this install, such as `currents:record-key:acme`. It is not a URL, so a change of DNS does not affect it. A token is accepted only when its audience is exactly this string. The CI jobs have to ask for a token with this audience, see Requirements. Do not use `currents:record-key`, the name Currents cloud uses: a token made for the cloud would then be accepted here. A token made for another install is refused |
+| `OIDC_API_TOKEN_EXCHANGE_ENABLED` | bool | _(unset)_ | Read by `director`. Turn the API token exchange on. Off, `POST /oidc/api/token` answers 404. On with no `OIDC_API_TOKEN_AUDIENCE`, it answers 503. `POST /oidc/api/revoke` is served either way, so a token issued before you turned it off can still be revoked |
+| `OIDC_API_TOKEN_AUDIENCE` | string | _(empty)_ | Read by `director`. **Required when the API token exchange is on.** The audience a CI token must have to be exchanged for an API token, compared as an exact string after trimming. Choose a name for this install, such as `currents:api:acme`; it is not a URL. It must differ from `OIDC_TOKEN_AUDIENCE`: the director does not start when they are equal, also while the exchange is off, because a CI token requested for recording could then be exchanged for an API token. CI jobs ask for this audience when they request a token for the API |
+| `OIDC_API_POLICIES_ENABLED` | bool | _(unset)_ | Read by `api`. Let organization admins add API trust policies in the dashboard. Off, the dashboard offers no form to add one and the API refuses to create one; policies that exist are still listed and can be removed. Setting it does not turn the API token exchange on: without `OIDC_API_TOKEN_EXCHANGE_ENABLED` and `OIDC_API_TOKEN_AUDIENCE`, a job cannot get a token from a policy. The dashboard has no setting of its own: it learns the value from the API |
+| `OIDC_EXTRA_ISSUERS` | string | _(empty)_ | Self-managed GitLab and GitHub Enterprise Server instances whose jobs may exchange tokens, besides the cloud providers. Comma-separated `provider=issuer` entries, for example `gitlab=https://gitlab.acme.internal,github=https://ghes.acme.internal/_services/token`. Read by `director` and `api`, and both refuse to start with an invalid value. Unset: cloud providers only. See Requirements |
+| `OIDC_ADDRESS_LIMIT_PER_MINUTE` | number | `120` | Read by `director`. Requests to the exchange and revoke routes per client address per minute, counted together, before the token is checked. A whole number; `0` turns the limit off. A value that is not a whole number stops the director at start |
+| `OIDC_ORG_LIMIT_PER_MINUTE` | number | `600` | Read by `director`. Credentials issued per organization per minute, counted apart for record keys and for API tokens. A whole number; `0` turns the limit off. A value that is not a whole number stops the director at start |
+| `OIDC_TRUST_FORWARDED_FOR` | bool | _(unset)_ | Read by `director`. Count the requests of the exchange and revoke routes, for record keys and API tokens, per client address by the last entry of `X-Forwarded-For`. Set it to `true` only when a proxy in front of the director appends the client's address to that header and passes on none that the caller wrote. Otherwise a caller writes the header and gets a new count for each request, so the limit does nothing. Unset, the limit counts the address of the connection, which behind a proxy is the proxy's: every caller then shares 120 requests a minute. Check what your proxy writes before setting it. The bundled Traefik (`tls` profile) drops the header a caller sends and writes the caller's address, so set it to `true` there, and close port 1234 to callers, for example with `DC_DIRECTOR_PORT=127.0.0.1:1234`: a request sent straight to the director keeps the header the caller wrote |
+
+Requirements:
+
+- **Network.** The director checks a token with the CI provider's public signing keys, which it fetches over https through the provider's OpenID Connect discovery document (Google Cloud excepted). It needs outbound access to the providers you use: GitHub Actions (`token.actions.githubusercontent.com`), GitLab.com (`gitlab.com`), CircleCI (`oidc.circleci.com`), Buildkite (`agent.buildkite.com`), Bitbucket Pipelines (`api.bitbucket.org`), Google Cloud (`www.googleapis.com`, where the director fetches the signing keys from a fixed address, without a discovery document) and Amazon EKS (the cluster's issuer, `oidc.eks.<region>.amazonaws.com`). An EKS policy trusts one service account of one cluster and issues record keys only. It does not work on an install without internet access, unless the only issuers are self-hosted ones you list in `OIDC_EXTRA_ISSUERS`. For each listed instance the director needs outbound https access to its host, which can be private or internal; only the listed hosts are fetched. Behind an egress proxy, give the director `HTTPS_PROXY`, `NODE_USE_ENV_PROXY=1` and `NO_PROXY` for the hosts it reaches directly, in its `environment` in a `docker-compose.override.yml` as shown for the internal certificate authority below: Node.js ignores `HTTPS_PROXY` without `NODE_USE_ENV_PROXY=1`, and the exchange then answers 503 `OIDC_KEYS_UNAVAILABLE`.
+- **Self-managed GitLab and GitHub Enterprise Server.** Tokens from these are accepted when you list their issuers in `OIDC_EXTRA_ISSUERS`: `gitlab=` followed by the URL of the GitLab instance, and `github=` followed by `https://<host>/_services/token` for GitHub Enterprise Server. The issuer is compared with the `iss` claim of the token as an exact string. Write each as `https`, with the host in lowercase, no default port, and no user, password, trailing slash, query or fragment. An issuer of a cloud provider, an issuer listed twice, an unknown provider and more than 20 entries are refused. The director and the API do not start with an entry they cannot use, so check `docker compose logs director api` after you change it. The `.env` file reaches both services, so you set it once. A trust policy stores the issuer it was made for and matches only tokens of that issuer, because a self-hosted instance chooses its own owner and project IDs, which can equal IDs on GitLab.com or github.com. In the dashboard, the form for adding a policy shows a Server selector for a provider that has listed issuers. This part needs the images of a release that includes self-hosted issuers.
+- **Internal certificate authority.** When a listed instance uses a certificate from your own authority, give the director that authority with `NODE_EXTRA_CA_CERTS`, the path of a PEM file inside the container. Only the director fetches signing keys, so only it needs the file. Put the file on the host and mount it into the director, for example in a `docker-compose.override.yml` next to `docker-compose.yml`, which `docker compose` reads on its own:
+
+  ```yaml
+  services:
+    director:
+      environment:
+        NODE_EXTRA_CA_CERTS: /certs/internal-ca.pem
+      volumes:
+        - ./certs/internal-ca.pem:/certs/internal-ca.pem:ro
+  ```
+
+  Node.js adds the file to its built-in authorities; it does not replace them. If you start the stack with `-f`, add the same lines to a file you pass with `-f`. Without the file, the exchange answers 503 `OIDC_KEYS_UNAVAILABLE`, `currents ci auth` retries for about 50 seconds and then says "Could not fetch the signing keys of the CI provider to verify the OIDC token", and the director logs `unable to verify the first certificate` for the issuer.
+- **Audience.** There is no default. Pick names for your install of the form `currents:record-key:<company>` and `currents:api:<company>`, and set them as `OIDC_TOKEN_AUDIENCE` and `OIDC_API_TOKEN_AUDIENCE`. `currents ci auth exchange` tells a record key from an API token by the audience of the token, and with a name of another form it stops with "The audience of the OIDC token is not currents:api or currents:record-key". Do not use `currents:record-key` or `currents:api` alone: those are the names Currents cloud uses, so a token made for the cloud would be accepted. The job steps the dashboard shows in a policy's details use those names, so put yours in their place:
+  - Where `currents ci auth` requests the token itself, with `--oidc-provider` (GitHub Actions, CircleCI, Buildkite, Google Cloud), set `CURRENTS_OIDC_AUDIENCE` for a record key, or `CURRENTS_OIDC_API_AUDIENCE` for an API token, to your name, or pass `--audience`. For example, on GitHub Actions, in the step that runs the tests: `CURRENTS_RECORD_KEY=$(npx @currents/cmd ci auth get-record-key --oidc-provider github-actions --audience currents:record-key:<company> --oidc-policy-id <policy-id>)`, then `export CURRENTS_RECORD_KEY`.
+  - Where the job gets the token from its provider and `currents ci auth exchange` reads it, set your name as the audience the job asks for: `aud` of a GitLab CI `id_tokens` entry named `CURRENTS_OIDC_TOKEN`, `oidc.audiences` on Bitbucket Pipelines, and the `audience` of the projected service account token on EKS. For example, on GitLab: `CURRENTS_RECORD_KEY=$(npx @currents/cmd ci auth exchange --oidc-policy-id <policy-id>)`, then `export CURRENTS_RECORD_KEY`.
+- **API tokens.** The job needs the ID of the API trust policy from the dashboard. A job that runs REST commands, such as `currents api` and `currents run get`, also needs `CURRENTS_REST_API_URL` set to the address of your API, without `/v1`: when `CURRENTS_API_URL` names your director, the CLI refuses REST commands without it.
+- **Indexes.** The scheduler creates the indexes of `recordKeys`, `oidcApiTokens` and `oidcTrustPolicies` that the exchange needs when it starts, with the other indexes the release declares, so there is nothing to build by hand. Record keys and API tokens from the exchange expire after the lifetime of their trust policy, and the TTL indexes on `expiresAt` remove their documents later.
+- **Limits.** By default the director counts at most 120 requests a minute from one address before it checks a token, and at most 600 credentials a minute for one organization for each kind; see `OIDC_ADDRESS_LIMIT_PER_MINUTE` and `OIDC_ORG_LIMIT_PER_MINUTE`. When Redis is down it refuses the requests.
+
 ### AI Explanations and Chat (Optional)
 
 The `ai-queue-worker` service runs the AI tasks (test explanations, chat) from the `ai-bmq` queue. `webhooks` does not run AI tasks.
@@ -183,6 +229,23 @@ docker compose stop write-worker
 # edit STEPS_RETENTION_DAYS in .env
 docker compose up -d write-worker
 ```
+
+### Credential Encryption Key
+
+`CREDENTIALS_ENCRYPTION_KEYS` encrypts the integration credentials Currents stores in MongoDB: Slack and Teams webhook URLs, webhook headers, and GitHub, Bitbucket, GitLab and Jira tokens. `setup.sh` generates it for a new install. To set it by hand:
+
+```bash
+echo "CREDENTIALS_ENCRYPTION_KEYS=k1:$(openssl rand -base64 32)" >> .env
+docker compose up -d
+```
+
+Every Currents service reads `.env`, so they all get the key. With the key set, credentials are stored encrypted as `enc:v1:<keyId>:...` when they are saved. Credentials saved before you set it keep working, and the scheduler encrypts them a day after it first starts with the key. Without a key, credentials are stored as plain text, and the next release does not start.
+
+The value is a comma-separated list of `<keyId>:<base64 32-byte key>`. The first key encrypts, and every key in the list decrypts. To move to a new key, put it first and keep the old one after it: `k2:<new key>,k1:<old key>`.
+
+- **Back the key up apart from the database** (see [Backup and Restore](./backup-restore.md#credential-encryption-key)). A database backup restored without its key has unreadable credentials, and every integration has to be reconnected.
+- **Never remove a key from the list while values encrypted with it are stored.** Notifications that need such a value fail at once, without a retry, until the key is back in the list. Without the key, the integration has to be reconnected.
+- A malformed value fails every credential save and every notification that reads an encrypted credential, and the services still start. Run `./scripts/check-env.sh` after you change the key: it checks the format.
 
 ### SAML SSO (Optional)
 
