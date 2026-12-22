@@ -202,18 +202,7 @@ Currents stores the steps of each test attempt in the ClickHouse table `test_att
 |----------|------|---------|-------------|
 | `STEPS_RETENTION_DAYS` | int | `21` | Days steps stay in ClickHouse: 7, 14, 21, 30, 60, 90, 180 or 365. Other values round up. Applies to steps inserted after `write-worker` restarts. To change it, see [Changing the retention](#changing-the-retention). Read by `write-worker` |
 
-`write-worker`, `api` and `ai-queue-worker` must reach ClickHouse. They get `CLICKHOUSE_URL` and `CLICKHOUSE_USERNAME` from `.env`, and `CLICKHOUSE_PASSWORD` from `CLICKHOUSE_CURRENTS_PASSWORD`. To check:
-
-```bash
-docker compose exec write-worker printenv | grep CLICKHOUSE_
-docker compose exec api printenv | grep CLICKHOUSE_
-docker compose exec ai-queue-worker printenv | grep CLICKHOUSE_
-```
-
-`ai-queue-worker` runs only with the `ai` profile (see [AI Explanations and Chat](#ai-explanations-and-chat-optional)). With your own ClickHouse, `CLICKHOUSE_URL` must be reachable from all three containers.
-
-- If `write-worker` cannot reach ClickHouse, the steps of new tests are lost. Nothing else stores them.
-- If `api` or `ai-queue-worker` cannot reach ClickHouse, the dashboard, AI and MCP show no steps once Redis no longer has them, after about 2 hours.
+`write-worker` and `api` use the ClickHouse connection they already have. `ai-queue-worker`, which runs only with the `ai` profile (see [AI Explanations and Chat](#ai-explanations-and-chat-optional)), reads the steps too: it gets `CLICKHOUSE_PASSWORD` from `CLICKHOUSE_CURRENTS_PASSWORD`, so a custom compose template has to pass it.
 
 Steps are deleted from ClickHouse after the retention period.
 
