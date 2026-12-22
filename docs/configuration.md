@@ -217,7 +217,7 @@ docker compose exec ai-queue-worker printenv | grep CLICKHOUSE_
 
 Steps are deleted from ClickHouse after the retention period.
 
-Currents does not read steps from object storage or MongoDB. Step files in the bucket under `<orgId>/steps/<runId>/<recordId>/<attempt>.json.gz` do not show in the dashboard, AI or MCP, so tests whose steps are only there show no steps. You can delete the `<orgId>/steps/` folders from the bucket.
+Tests recorded with `2026-11-10-003` have their steps in files in the bucket, under `<orgId>/steps/<runId>/<recordId>/<attempt>.json.gz`. The dashboard shows them: the browser downloads the file from the bucket, as it does screenshots and traces, so the bucket's CORS rules for artifacts apply. AI and MCP show no steps for these tests. The next on-prem release no longer reads these files, so keep the `<orgId>/steps/` folders until you have upgraded to it, then delete them. Steps that older images stored in MongoDB do not show.
 
 #### Changing the retention
 
