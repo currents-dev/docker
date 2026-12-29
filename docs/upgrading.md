@@ -204,17 +204,24 @@ In ClickHouse, `097` creates `test_attempt_steps`, `098` and `103` add columns t
 
 ### Check the scheduler's startup
 
-The scheduler runs its startup tasks once: the new indexes, the migrations marked "At start", the ClickHouse migrations, and the schedule of the later ones. If MongoDB or ClickHouse can't be reached while it runs them, it logs the error and keeps running without the rest, and nothing runs them until the scheduler restarts. After the upgrade, check that its log has `Startup tasks complete`:
+The scheduler runs its startup tasks once: the new indexes, the migrations marked "At start", the ClickHouse migrations, and the schedule of the later ones. If MongoDB or ClickHouse can't be reached while it runs them, it logs the error and keeps running without the rest, and nothing runs them until the scheduler restarts. After the upgrade, look for its startup lines. Docker keeps the log of the container's earlier starts, so read the lines after the last `Running startup tasks...`:
 
 ```bash
-docker compose logs scheduler | grep -F 'Startup tasks complete'
+docker compose logs scheduler \
+  | grep -E 'Running startup tasks|lock held by another runner|Startup tasks complete' | tail -3
 ```
 
-If the line is missing, restart the scheduler with `docker compose restart scheduler` and check again.
+The tasks finished when `Startup tasks complete` follows the last `Running startup tasks...` with no `lock held by another runner` between them. Otherwise, look at the rest of the log:
+
+- **No error:** the tasks are still running. Index builds and migrations can take several minutes, so wait and check again.
+- **An error, such as `ECONNREFUSED`:** fix the cause, wait 10 minutes for the migration lock to expire, then run `docker compose restart scheduler`.
+- **`migrations: lock held by another runner, skipping this run`:** the scheduler skipped the MongoDB index builds and migrations, even if it also logged `Startup tasks complete`. A scheduler restarted while the tasks ran leaves the lock held. Wait 10 minutes and restart it again.
+
+Then check the migrations with `migrate.js status`, as in [Migrations a day after the upgrade](#migrations-a-day-after-the-upgrade).
 
 ### Migrations a day after the upgrade
 
-The migrations marked "A day later" replace or remove values that `2026-11-10-003` reads, so the scheduler runs them 24 hours after it first starts on `2026-12-16`. The credential encryption counts from its first start with `CREDENTIALS_ENCRYPTION_KEYS` set. Until then, `migrate.js status` lists them as `scheduled`, each with the time it is due:
+The migrations marked "A day later" replace or remove values that `2026-11-10-003` reads, so the scheduler runs them 24 hours after it first starts on `2026-12-16`. The credential encryption counts from its first start with `CREDENTIALS_ENCRYPTION_KEYS` set. Until then, `migrate.js status` lists them as `scheduled`, each with the time it is due. Without `CREDENTIALS_ENCRYPTION_KEYS`, `20261209-encrypt-stored-credentials` is listed under `pending` with `canRun: false` instead:
 
 ```bash
 docker compose run --rm scheduler \
@@ -223,7 +230,7 @@ docker compose run --rm scheduler \
 
 Organization API keys, record keys and invite links work before and after. A migration still `scheduled` with a `lastError` failed: the scheduler log names the error, and the scheduler tries it again every 10 minutes.
 
-Compose replaces every container at once, so the wait only keeps a rollback to `2026-11-10-003` possible: once they've run, rolling back leaves organization API keys, record keys and invite links refused. To run them now:
+Compose replaces every container at once, so the wait only keeps a rollback to `2026-11-10-003` possible for the keys and invite links created before the upgrade: once they've run, rolling back leaves every organization API key, record key and invite link refused. See [Rollback](#rollback) for what a rollback breaks before then. To run them now:
 
 ```bash
 docker compose run --rm scheduler \
