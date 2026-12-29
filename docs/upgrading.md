@@ -163,9 +163,58 @@ Check running container versions:
 docker compose ps --format "table {{.Name}}\t{{.Image}}"
 ```
 
+## Upgrading from 2026-11-10 to 2026-12-16
+
+This release changes the Compose files, so upgrade as in [Updates with Compose File Changes](#updates-with-compose-file-changes). Before `docker compose up -d`:
+
+1. Set `CREDENTIALS_ENCRYPTION_KEYS`, as in [Credential Encryption Key](#credential-encryption-key).
+2. Run the check in [Index Builds Before an Upgrade](#index-builds-before-an-upgrade). On a large install it names `runs_circle_workspace`: build it first, as that section says.
+
+Upgrade from `2026-11-10-003`. An older install upgrades to it first: this release's migrations need the key hashes `2026-11-10-003` stores.
+
+### What the scheduler builds and runs
+
+At start, the scheduler builds the new MongoDB indexes, then runs the migrations marked "At start". Only `runs_circle_workspace` reads a large collection: it holds only CircleCI runs, but building it reads every document in `runs`, which took about 45 minutes on 11 million runs. Until it exists, CircleCI re-runs aren't linked to the workflow they repeat, and the migrations wait. The other indexes are on collections that are new or small; `migrate.js index-plan` lists them all.
+
+| Migration | When | What it does |
+|---|---|---|
+| `20261111-backfill-invite-token-hashes` | At start | Stores a hash of each invite token |
+| `20261111-backfill-jira-link-token-hashes` | At start | Stores a hash of each Jira link token |
+| `20261116-replace-oidc-trust-policy-unique-index` | At start | Replaces the unique index on OIDC trust policies |
+| `20261118-revoke-assistant-api-keys` | At start | Revokes the API keys the assistant created, and turns the assistant off |
+| `20261120-backfill-api-key-hashes-again` | At start | Stores the hash of an organization API key created without one |
+| `20261120-unset-scim-plaintext-secrets` | At start | Removes the SCIM secret's plain text where its hash is stored |
+| `20261123-backfill-record-key-hashes-again` | At start | Stores the hash of a record key created without one |
+| `20261208-archive-deleted-org-sticky-orgs` | At start | Archives the SSO settings of deleted organizations and deletes their domain verifications |
+| `20261209-add-slack-destination-id-index` | At start | Builds the `slackProjectSettings` index for Slack delivery errors, if it's missing |
+| `20261118-hash-invite-tokens` | A day later | Replaces each invite token with its hash |
+| `20261123-move-record-key-hashes-into-record-key` | A day later | Replaces each record key with its hash |
+| `20261124-move-api-key-hashes-to-key` | A day later | Replaces each organization API key with its hash |
+| `20261125-hash-jira-link-tokens` | A day later | Replaces each Jira link token with its hash |
+| `20261125-unset-notification-hook-credentials` | A day later | Removes the hook credentials copied into delivered notifications |
+| `20261126-move-api-key-hashes-to-key-again` | A day later | Replaces each API key created during the upgrade with its hash |
+| `20261126-unset-jira-web-trigger-urls` | A day later | Removes the stored Jira web trigger URLs |
+| `20261209-backfill-action-history-to-audit-logs` | A day later | Copies the history of each Action into the audit log |
+| `20261209-encrypt-stored-credentials` | A day after the first start with a key | Encrypts the credentials stored as plain text |
+
+In ClickHouse, `097` creates `test_attempt_steps`, `098` and `103` add columns to `run_metric_v2`, and `102` creates `accessibility_results`. `099` to `101` are recorded as `skipped`.
+
+### Migrations a day after the upgrade
+
+The migrations marked "A day later" replace or remove values that `2026-11-10-003` reads, so the scheduler runs them a day after it first starts. `migrate.js status` lists them as `scheduled` until then. Organization API keys, record keys and invite links work before and after.
+
+Compose replaces every container at once, so the wait only keeps a rollback to `2026-11-10-003` possible: once they've run, rolling back leaves organization API keys, record keys and invite links refused. To run them now:
+
+```bash
+docker compose run --rm scheduler \
+  node /app/packages/mongo/dist/scripts/migrate.js up
+```
+
 ## Upgrading from 2026-10-14 to 2026-11-10
 
 This release changes the Compose files, so upgrade as in [Updates with Compose File Changes](#updates-with-compose-file-changes). If you use AI explanations or chat, turn on the new `ai-queue-worker` service in the same upgrade: see [AI explanations and chat](#ai-explanations-and-chat).
+
+If you set `API_SECRET` by hand, check it before upgrading: the API refuses to start unless it has at least 32 characters. Set it with `openssl rand -hex 32` if it's shorter. `./scripts/check-env.sh` reports a short value.
 
 `2026-11-10` builds six MongoDB indexes and runs five migrations when the scheduler starts. None of the indexes is on `instances`, `runs` or `testRecord`, and the migrations read only keys and secrets, so there is nothing to build ahead of the upgrade. On a test install with 3.1 million `instances` (41 GB), 310,000 runs and 124,000 orchestration sessions, the scheduler logged `Startup tasks complete` 18 seconds after `docker compose up -d`.
 
@@ -355,6 +404,8 @@ git checkout on-prem/<previous-version>
 # Start services
 docker compose up -d
 ```
+
+Rolling back from `2026-12-16` to `2026-11-10` works until the migrations a day after the upgrade have run. After that, `2026-11-10-003` refuses organization API keys, record keys and invite links, whose stored values are hashes it doesn't compare. See [Migrations a day after the upgrade](#migrations-a-day-after-the-upgrade).
 
 Rolling back from `2026-11-10` to `2026-10-14` builds and drops nothing: the `2026-10-14` scheduler keeps the new indexes, and the stored hashes are fields it doesn't read.
 

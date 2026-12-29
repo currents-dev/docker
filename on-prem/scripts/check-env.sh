@@ -116,6 +116,19 @@ if [ ${#CORRUPTED[@]} -gt 0 ]; then
 fi
 
 # =============================================================================
+# Check API_SECRET
+# =============================================================================
+api_secret=$(grep "^API_SECRET=" "$ENV_FILE" | tail -n 1 | cut -d'=' -f2- | tr -d "[:space:]\"'" || true)
+if [ "${#api_secret}" -lt 32 ]; then
+    echo -e "${RED}API_SECRET must have at least 32 characters${NC}"
+    echo "  The api refuses to start with a shorter or empty value. Set it in .env:"
+    echo "    API_SECRET=<the output of: openssl rand -hex 32>"
+    echo "  The director reads the same value."
+    echo ""
+    exit 1
+fi
+
+# =============================================================================
 # Check the credential encryption key
 # =============================================================================
 credentials_keys=$(grep "^CREDENTIALS_ENCRYPTION_KEYS=" "$ENV_FILE" | tail -n 1 | cut -d'=' -f2- | tr -d '[:space:]"' || true)

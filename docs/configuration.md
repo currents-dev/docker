@@ -79,6 +79,23 @@ Less commonly changed settings with sensible defaults.
 | `EMAIL_LINKS_BASE_URL` | string | `${APP_BASE_URL}` | Base URL for links in emails (derived from APP_BASE_URL) |
 | `BETTER_AUTH_RATE_LIMIT_MAX` | int | `100` | Requests to `/api/auth/*` per client address per window. The dashboard reads the session on every page load, so a team behind one NAT or proxy shares one budget, and past it pages load with no data |
 | `BETTER_AUTH_RATE_LIMIT_WINDOW_SECONDS` | int | `10` | The window for `BETTER_AUTH_RATE_LIMIT_MAX` |
+| `V1_RATE_LIMIT_MODE` | string | `log` | How the `/v1` rate limits apply: `enforce` answers `429` with `Retry-After` past a limit, `log` serves the request and logs `rate limit: would refuse`, `off` counts nothing. Any other value is read as `log`. See [/v1 Rate Limits](#v1-rate-limits) |
+
+### /v1 Rate Limits
+
+The REST API under `/v1` counts requests per minute, per credential and per organization, in Redis, by route tier:
+
+| Tier | Per credential | Per organization |
+|------|----------------|------------------|
+| One test's executions, `test-results`, trace links | 1,000 | 2,000 |
+| One spec file: `GET /v1/instances/{id}`, spec file executions | 1,000 | 2,000 |
+| Test, spec file and error lists and metrics | 200 | 400 |
+| `POST /v1/signature/test` and `/v1/signature/spec` | 3,000 | 6,000 |
+| Other project reads | 600 | 1,200 |
+| Other `GET` requests | 600 | 1,200 |
+| Writes | 300 | 600 |
+
+With the default, `log`, nothing is refused. Before you set `V1_RATE_LIMIT_MODE=enforce`, search the `api` logs for `rate limit: would refuse` to check that your integrations stay under the limits. `off` skips the count, which saves a Redis call per request.
 
 ### Remote MCP and OAuth
 
