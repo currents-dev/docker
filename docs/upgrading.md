@@ -199,6 +199,16 @@ At start, the scheduler builds the new MongoDB indexes, then runs the migrations
 
 In ClickHouse, `097` creates `test_attempt_steps`, `098` and `103` add columns to `run_metric_v2`, and `102` creates `accessibility_results`. `099` to `101` are recorded as `skipped`.
 
+### Check the scheduler's startup
+
+The scheduler runs its startup tasks once: the new indexes, the migrations marked "At start", the ClickHouse migrations, and the schedule of the later ones. If MongoDB or ClickHouse can't be reached while it runs them, it logs the error and keeps running without the rest, and nothing runs them until the scheduler restarts. After the upgrade, check that its log has `Startup tasks complete`:
+
+```bash
+docker compose logs scheduler | grep -F 'Startup tasks complete'
+```
+
+If the line is missing, restart the scheduler with `docker compose restart scheduler` and check again.
+
 ### Migrations a day after the upgrade
 
 The migrations marked "A day later" replace or remove values that `2026-11-10-003` reads, so the scheduler runs them a day after it first starts. `migrate.js status` lists them as `scheduled` until then. Organization API keys, record keys and invite links work before and after.
