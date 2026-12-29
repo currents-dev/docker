@@ -163,7 +163,7 @@ Check running container versions:
 docker compose ps --format "table {{.Name}}\t{{.Image}}"
 ```
 
-## Upgrading from 2026-11-10 to 2026-12-29
+## Upgrading from 2026-11-10 to 2026-12-16
 
 This release changes the Compose files, so upgrade as in [Updates with Compose File Changes](#updates-with-compose-file-changes). Before `docker compose up -d`:
 
@@ -405,7 +405,7 @@ git checkout on-prem/<previous-version>
 docker compose up -d
 ```
 
-Rolling back from `2026-12-29` to `2026-11-10` works until the migrations a day after the upgrade have run. After that, `2026-11-10-003` refuses organization API keys, record keys and invite links, whose stored values are hashes it doesn't compare. See [Migrations a day after the upgrade](#migrations-a-day-after-the-upgrade).
+Rolling back from `2026-12-16` to `2026-11-10` works until the migrations a day after the upgrade have run. After that, `2026-11-10-003` refuses organization API keys, record keys and invite links, whose stored values are hashes it doesn't compare. See [Migrations a day after the upgrade](#migrations-a-day-after-the-upgrade).
 
 Rolling back from `2026-11-10` to `2026-10-14` builds and drops nothing: the `2026-10-14` scheduler keeps the new indexes, and the stored hashes are fields it doesn't read.
 
