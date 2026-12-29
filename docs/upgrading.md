@@ -168,7 +168,10 @@ docker compose ps --format "table {{.Name}}\t{{.Image}}"
 This release changes the Compose files, so upgrade as in [Updates with Compose File Changes](#updates-with-compose-file-changes). Before `docker compose up -d`:
 
 1. Set `CREDENTIALS_ENCRYPTION_KEYS`, as in [Credential Encryption Key](#credential-encryption-key).
-2. Run the check in [Index Builds Before an Upgrade](#index-builds-before-an-upgrade). On a large install it names `runs_circle_workspace`: build it first, as that section says.
+2. Run the check in [Index Builds Before an Upgrade](#index-builds-before-an-upgrade). If it names `runs_circle_workspace`, build it first, as that section says.
+3. If `.env` sets `V1_RATE_LIMIT_ENFORCED=true`, or you rely on the attachment, share link, context link or affected specs limits of `2026-11-10-003`, read [/v1 Rate Limits](./configuration.md#v1-rate-limits): by default this release only logs requests over its limits, and `V1_RATE_LIMIT_MODE=enforce` replaces `V1_RATE_LIMIT_ENFORCED`.
+
+After `docker compose up -d`, [check the scheduler's startup](#check-the-schedulers-startup), and decide within 24 hours whether to keep `2026-12-16`: see [Rollback](#rollback).
 
 Upgrade from `2026-11-10-003`. An older install upgrades to it first: this release's migrations need the key hashes `2026-11-10-003` stores.
 
@@ -179,9 +182,9 @@ At start, the scheduler builds the new MongoDB indexes, then runs the migrations
 | Migration | When | What it does |
 |---|---|---|
 | `20261111-backfill-invite-token-hashes` | At start | Stores a hash of each invite token |
-| `20261111-backfill-jira-link-token-hashes` | At start | Stores a hash of each Jira link token |
+| `20261111-backfill-jira-link-token-hashes` | At start | Stores a hash of each Jira link token. Only an install that connected Jira has them |
 | `20261116-replace-oidc-trust-policy-unique-index` | At start | Replaces the unique index on OIDC trust policies |
-| `20261118-revoke-assistant-api-keys` | At start | Revokes the API keys the assistant created, and turns the assistant off |
+| `20261118-revoke-assistant-api-keys` | At start | Revokes the API keys of the assistant in Currents' hosted dashboard, and turns that assistant off. On-prem installs never had it, so nothing changes on them |
 | `20261120-backfill-api-key-hashes-again` | At start | Stores the hash of an organization API key created without one |
 | `20261120-unset-scim-plaintext-secrets` | At start | Removes the SCIM secret's plain text where its hash is stored |
 | `20261123-backfill-record-key-hashes-again` | At start | Stores the hash of a record key created without one |
@@ -199,11 +202,35 @@ At start, the scheduler builds the new MongoDB indexes, then runs the migrations
 
 In ClickHouse, `097` creates `test_attempt_steps`, `098` and `103` add columns to `run_metric_v2`, and `102` creates `accessibility_results`. `099` to `101` are recorded as `skipped`.
 
+### Check the scheduler's startup
+
+The scheduler runs its startup tasks once: the new indexes, the migrations marked "At start", the ClickHouse migrations, and the schedule of the later ones. If MongoDB or ClickHouse can't be reached while it runs them, it logs the error and keeps running without the rest, and nothing runs them until the scheduler restarts. After the upgrade, look for its startup lines. Docker keeps the log of the container's earlier starts, so read the lines after the last `Running startup tasks...`:
+
+```bash
+docker compose logs scheduler \
+  | grep -E 'Running startup tasks|lock held by another runner|Startup tasks complete' | tail -3
+```
+
+The tasks finished when `Startup tasks complete` follows the last `Running startup tasks...` with no `lock held by another runner` between them. Otherwise, look at the rest of the log:
+
+- **No error:** the tasks are still running. Index builds and migrations can take several minutes, so wait and check again.
+- **An error, such as `ECONNREFUSED`:** fix the cause, wait 10 minutes for the migration lock to expire, then run `docker compose restart scheduler`.
+- **`migrations: lock held by another runner, skipping this run`:** the scheduler skipped the MongoDB index builds and migrations, even if it also logged `Startup tasks complete`. A scheduler restarted while the tasks ran leaves the lock held. Wait 10 minutes and restart it again.
+
+Then check the migrations with `migrate.js status`, as in [Migrations a day after the upgrade](#migrations-a-day-after-the-upgrade).
+
 ### Migrations a day after the upgrade
 
-The migrations marked "A day later" replace or remove values that `2026-11-10-003` reads, so the scheduler runs them a day after it first starts. `migrate.js status` lists them as `scheduled` until then. Organization API keys, record keys and invite links work before and after.
+The migrations marked "A day later" replace or remove values that `2026-11-10-003` reads, so the scheduler runs them 24 hours after it first starts on `2026-12-16`. The credential encryption counts from its first start with `CREDENTIALS_ENCRYPTION_KEYS` set. Until then, `migrate.js status` lists them as `scheduled`, each with the time it is due. Without `CREDENTIALS_ENCRYPTION_KEYS`, `20261209-encrypt-stored-credentials` is listed under `pending` with `canRun: false` instead:
 
-Compose replaces every container at once, so the wait only keeps a rollback to `2026-11-10-003` possible: once they've run, rolling back leaves organization API keys, record keys and invite links refused. To run them now:
+```bash
+docker compose run --rm scheduler \
+  node /app/packages/mongo/dist/scripts/migrate.js status
+```
+
+Organization API keys, record keys and invite links work before and after. A migration still `scheduled` with a `lastError` failed: the scheduler log names the error, and the scheduler tries it again every 10 minutes.
+
+Compose replaces every container at once, so the wait only keeps a rollback to `2026-11-10-003` possible for the keys and invite links created before the upgrade: once they've run, rolling back leaves every organization API key, record key and invite link refused. See [Rollback](#rollback) for what a rollback breaks before then. To run them now:
 
 ```bash
 docker compose run --rm scheduler \
@@ -405,7 +432,9 @@ git checkout on-prem/<previous-version>
 docker compose up -d
 ```
 
-Rolling back from `2026-12-16` to `2026-11-10` works until the migrations a day after the upgrade have run. After that, `2026-11-10-003` refuses organization API keys, record keys and invite links, whose stored values are hashes it doesn't compare. See [Migrations a day after the upgrade](#migrations-a-day-after-the-upgrade).
+Rolling back from `2026-12-16` to `2026-11-10` at once breaks what `2026-12-16` stored in a form `2026-11-10-003` can't use: the organization API keys, record keys and invite links created on it, which are stored as hashes, and with `CREDENTIALS_ENCRYPTION_KEYS` set, the Slack webhook URLs and webhook headers saved on it, which are encrypted and which `2026-11-10-003` sends as stored. After the migrations a day later have run, `2026-11-10-003` refuses every organization API key, record key and invite link, and with the key set, every Slack notification and webhook with headers fails. See [Migrations a day after the upgrade](#migrations-a-day-after-the-upgrade).
+
+If you upgrade to `2026-12-16` again after rolling back, the migrations a day later that are already due run as the scheduler starts.
 
 Rolling back from `2026-11-10` to `2026-10-14` builds and drops nothing: the `2026-10-14` scheduler keeps the new indexes, and the stored hashes are fields it doesn't read.
 
