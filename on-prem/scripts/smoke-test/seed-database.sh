@@ -43,6 +43,8 @@ echo "[DEBUG] Project ID: $PROJECT_ID" >&2
 
 echo "[DEBUG] Generating API key..." >&2
 API_KEY=$(generate_api_key)
+# The API looks organization keys up by the base64url SHA-256 of the key.
+API_KEY_HASH=$(printf '%s' "$API_KEY" | openssl dgst -sha256 -binary | openssl base64 -A | tr '+/' '-_' | tr -d '=')
 echo "[DEBUG] API key generated" >&2
 
 ROOT_EMAIL="${ON_PREM_EMAIL:-root@currents.local}"
@@ -81,6 +83,7 @@ const memberOid = new ObjectId();
 const now = new Date();
 const projectId = "${PROJECT_ID}";
 const apiKey = "${API_KEY}";
+const apiKeyHash = "${API_KEY_HASH}";
 
 // Create organization
 const orgResult = db.organization.insertOne({
@@ -138,11 +141,16 @@ if (!projectResult.acknowledged) {
 }
 print("Created project: " + projectId);
 
-// Create API key
+// Create API key. key keeps the plaintext and keyHash holds its hash, as on a
+// key that the hash backfill reached and the move of the hash into key hasn't:
+// images that match the plaintext and images that match only the hash both
+// accept it.
 const apiKeyResult = db.apiKeys.insertOne({
     _id: apiKeyDocId,
     orgId: orgOid.toString(),
     key: apiKey,
+    keyHash: apiKeyHash,
+    keyLast4: apiKey.slice(-4),
     createdAt: now,
     createdBy: user._id.toString(),
     version: 0,
