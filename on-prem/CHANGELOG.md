@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [2026-12-16-001] - 2026-12-30
+
 Feature release: the organization audit log, credential encryption, balanced sharding for Playwright, the CI OIDC token exchange (off by default), and test steps in ClickHouse. Upgrade from `2026-11-10-003`; an older install upgrades to it first. It changes the compose files: set `CREDENTIALS_ENCRYPTION_KEYS`, pull the new images first, then `docker compose up -d`, as in [Updates with Compose File Changes](../docs/upgrading.md#updates-with-compose-file-changes). See [Upgrading from 2026-11-10 to 2026-12-16](../docs/upgrading.md#upgrading-from-2026-11-10-to-2026-12-16).
 
 ### Security
