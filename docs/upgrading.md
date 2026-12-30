@@ -200,6 +200,8 @@ At start, the scheduler builds the new MongoDB indexes, then runs the migrations
 | `20261209-backfill-action-history-to-audit-logs` | A day later | Copies the history of each Action into the audit log |
 | `20261209-encrypt-stored-credentials` | A day after the first start with a key | Encrypts the credentials stored as plain text |
 
+Of the migrations a day later, `20261125-unset-notification-hook-credentials` takes the longest, because it reads every document in `notifications`: about 80 seconds for 5 million notifications on a test install, and longer on slower disks. The others took a few seconds at most.
+
 In ClickHouse, `097` creates `test_attempt_steps`, `098` and `103` add columns to `run_metric_v2`, and `102` creates `accessibility_results`. `099` to `101` are recorded as `skipped`.
 
 ### Check the scheduler's startup
